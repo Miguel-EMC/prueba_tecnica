@@ -1,0 +1,22 @@
+name: agentic-procurement # fuerza red/volumen propios: agentic-procurement_*
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: agentic-procurement-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-procurement}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-procurement}
+      POSTGRES_DB: ${POSTGRES_DB:-procurement}
+    ports:
+      - "5433:5432"
+    volumes:
+      - agentic-procurement-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-procurement}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  agentic-procurement-pgdata:
