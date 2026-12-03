@@ -540,7 +540,14 @@ Inicialmente, el agente generaba estructuras extensas con información numérica
 
 La introducción de `OfferMatch`, la validación incremental y la extracción determinista redujeron el volumen de información generado por el modelo y mejoraron la confiabilidad observada.
 
-Durante el desarrollo se utilizaron herramientas de IA para asistir en la implementación, revisión de código, diagnóstico de errores, refactorización, pruebas y documentación.
+Se utilizó Claude Code como asistente de desarrollo durante todo el proyecto, para: diseñar e implementar el contrato `OfferMatch` y la validación incremental de `validate_offers`; generalizar la ingesta de archivos (clasificación por huella de columnas en vez de nombres fijos); construir y depurar el modelo de optimización en OR-Tools CP-SAT; dividir la interfaz Streamlit en `app.py`/`procurement/views.py`; y redactar la documentación técnica (este README, `CLAUDE.md`, las specs de OpenSpec).
+
+Ejemplos concretos de lo que hubo que revisar o corregir sobre lo generado:
+
+- Un bug real de Streamlit (`StreamlitWidgetAlreadyInstantiatedError`, al reasignar `st.session_state.selected_revision` desde una pestaña ejecutada después de instanciar el selectbox de la barra lateral) se descubrió solo probando la interfaz manualmente en el navegador — la suite automatizada no lo cubría — y se corrigió enrutando la asignación por una clave intermedia (`pending_revision`).
+- Se rechazó una propuesta de cachear las lecturas de `Repository` con `st.cache_data`: ese caché es compartido entre todas las sesiones de Streamlit, y el diseño de concurrencia del repositorio (ventana `STALE_EXECUTION_AFTER`, bloqueo de filas en `approve()`) depende de que cada sesión vea siempre el estado más reciente de Postgres.
+- Una prueba de `tests/test_app.py` empezó a fallar al agregar un `st.error` legítimo para ofertas excluidas por incompatibilidad de especificación; en vez de debilitar la prueba de forma genérica, se acotó la aserción al conteo de errores antes/después de la acción puntual que la prueba verifica.
+- Etiquetas de botón con emoji (p. ej. "🚀 Analizar con OpenAI") se revirtieron a su texto original porque rompían las pruebas que localizan widgets por el texto exacto de su label.
 
 Los resultados del agente fueron contrastados mediante pruebas automatizadas, ejecuciones reales y verificaciones de las reglas de negocio.
 

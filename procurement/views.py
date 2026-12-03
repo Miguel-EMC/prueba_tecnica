@@ -198,6 +198,13 @@ def show_orders(repo, revision, current):
                             st.error(safe_error(exc))
 
 
+CONDITION_LABELS = {
+    "stock": "📦 Stock",
+    "validity": "📅 Vigencia",
+    "specification": "📋 Especificación",
+}
+
+
 def show_verifications(repo, revision, offers):
     # Incluye ofertas no seleccionadas: una negativa puede cambiar el óptimo posterior.
     uncertainties = {
@@ -207,13 +214,54 @@ def show_verifications(repo, revision, offers):
         st.success("✅ No quedan condiciones por confirmar en esta revisión.")
         st.caption("Aprobar cada orden sigue siendo una acción humana separada.")
         return
+
+    selected_offers = {line.offer_id for line in revision.result.allocations}
+    candidates_by_offer = {o.candidate.offer_id: o.candidate for o in offers}
+
+    def in_proposal(u):
+        return u.offer_id in selected_offers
+
+    # Primero las que bloquean la propuesta ganadora: son las que de verdad importan.
+    ordered = sorted(uncertainties, key=lambda k: not in_proposal(uncertainties[k]))
+
+    def describe(u):
+        c = candidates_by_offer.get(u.offer_id)
+        if not c:
+            return "Cotización completa", "—"
+        return (
+            request_description(revision.case, c.request_id),
+            supplier_name(revision.case, c.supplier_id),
+        )
+
     st.write(f"**{len(uncertainties)} condición(es) comercial(es) pendiente(s) de confirmar.**")
+    st.caption(
+        "🟢 marca las que pertenecen a la cotización que hoy ganaría la propuesta de compra: "
+        "confírmalas primero, son las que de verdad cambian lo que se va a comprar."
+    )
+    rows = []
+    for key in ordered:
+        u = uncertainties[key]
+        producto, proveedor = describe(u)
+        saving = revision.result.savings_without_offer.get(u.offer_id) if u.offer_id else None
+        rows.append(
+            {
+                "Estado": "🟢 En la propuesta actual" if in_proposal(u) else "⚪ Alternativa",
+                "Producto": producto,
+                "Proveedor": proveedor,
+                "Condición": CONDITION_LABELS.get(u.kind, u.kind),
+                "Detalle": u.message,
+                "Ahorro si se confirma": currency(saving) if saving else "—",
+            }
+        )
+    st.dataframe(rows, hide_index=True, use_container_width=True)
+
     selected = st.selectbox(
         "Condición a confirmar",
-        list(uncertainties),
+        ordered,
         format_func=lambda key: (
-            f"{uncertainties[key].kind} · {uncertainties[key].source_id} · "
-            f"{uncertainties[key].offer_id or 'cotización completa'} · "
+            f"{'🟢 ' if in_proposal(uncertainties[key]) else '⚪ '}"
+            f"{describe(uncertainties[key])[0]} · {describe(uncertainties[key])[1]} · "
+            f"{CONDITION_LABELS.get(uncertainties[key].kind, uncertainties[key].kind)} · "
             f"{uncertainties[key].message}"
         ),
         key="condition",
