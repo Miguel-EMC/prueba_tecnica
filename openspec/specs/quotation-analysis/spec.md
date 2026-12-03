@@ -1,13 +1,13 @@
-# Spec Delta
+# quotation-analysis Specification
 
 ## Purpose
 
 Convertir cotizaciones heterogéneas en ofertas comparables con evidencia, equivalencias e incertidumbres explícitas, conservando las fuentes originales para revisión humana.
 
-## ADDED Requirements
+## Requirements
 
-### Requirement: QA-01 Cobertura de fuentes originales
-El sistema SHALL procesar la solicitud, los proveedores y las tres cotizaciones originales sin modificarlos, y dar cuenta de cada artículo cotizado antes de declarar completo el análisis.
+### Requirement: QA-01 Cobertura de fuentes cargadas, sin nombres fijos
+El sistema SHALL clasificar cualquier cantidad de archivos `.csv`/`.txt` cargados dinámicamente (uno de solicitud, uno de proveedores, una o más cotizaciones) por huella de columnas/contenido, sin depender de nombres de archivo, proveedores o productos fijos, y dar cuenta de cada artículo cotizado antes de declarar completo el análisis. Los cinco archivos originales del caso SHALL seguir funcionando como una instancia válida de este formato general.
 
 #### Scenario: T-QA-01 Lectura completa del caso
 - **WHEN** se analizan los cinco archivos originales
@@ -15,11 +15,16 @@ El sistema SHALL procesar la solicitud, los proveedores y las tres cotizaciones 
 - **AND** cada fuente conserva identificador, contenido y huella de integridad
 
 #### Scenario: T-QA-02 Fuente incompleta o ilegible
-- **WHEN** falta una cotización o una fila no puede interpretarse
+- **WHEN** falta el archivo de solicitud o de proveedores, o una fila de una cotización no puede interpretarse
 - **THEN** el análisis informa la fuente y el error y no se declara completo ni habilita una compra final
+- **AND** quitar una cotización cuando quedan otras sigue siendo un caso válido (no se exige un número fijo de cotizaciones)
+
+#### Scenario: T-QA-13 Archivos renombrados y proveedor ambiguo
+- **WHEN** se cargan archivos con nombres, columnas o separadores distintos de los originales, y el proveedor de una cotización no puede resolverse por su contenido ni por su nombre de archivo
+- **THEN** la interfaz pide seleccionar explícitamente el proveedor del catálogo registrado antes de habilitar el análisis, en vez de adivinarlo
 
 ### Requirement: QA-02 Interpretación agéntica con evidencia
-El sistema SHALL emplear un agente para interpretar las tres cotizaciones, relacionar ofertas con requisitos y entregar datos estructurados con evidencia verificable del precio, presentación, stock y base fiscal; la información ausente SHALL permanecer desconocida.
+El sistema SHALL emplear un agente para interpretar las cotizaciones y relacionar ofertas con requisitos (equivalencia de producto y cumplimiento semántico); el precio, presentación, stock y base fiscal de cada oferta SHALL derivarse de forma determinista en código a partir de la fuente y el requisito, nunca generados por el agente. La información ausente SHALL permanecer desconocida.
 
 #### Scenario: T-QA-03 Extracción de correo y condiciones
 - **WHEN** se interpreta la cotización C
@@ -29,6 +34,11 @@ El sistema SHALL emplear un agente para interpretar las tres cotizaciones, relac
 #### Scenario: T-QA-04 Evidencia o referencia inventada
 - **WHEN** una interpretación referencia un proveedor inexistente o un fragmento que no está en la fuente indicada
 - **THEN** se rechaza esa interpretación con un error localizable y no se utiliza para optimizar
+
+#### Scenario: T-QA-14 Validación incremental sin reenvío completo
+- **WHEN** el agente envía `validate_offers` con un subconjunto de artículos, y algunos son rechazados por un error localizable (p. ej. `request_id` inexistente)
+- **THEN** los artículos aceptados en ese envío permanecen aceptados en llamadas posteriores, y el agente solo necesita reenviar lo pendiente o rechazado, nunca la lista completa
+- **AND** un error estructural de la fuente (p. ej. columnas de precio ambiguas) se reporta una sola vez por fuente y no se reintenta, porque no depende de qué producto se elija
 
 ### Requirement: QA-03 Equivalencia por especificación
 El sistema SHALL evaluar cada requisito solicitado como confirmado, no confirmado o incompatible; excluir ofertas con incompatibilidades explícitas y mantener como provisionales aquellas con requisitos no confirmados.

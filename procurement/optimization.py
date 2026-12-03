@@ -113,20 +113,19 @@ def optimize(
     solver.parameters.max_time_in_seconds = max(0.001, time_limit)
     solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 0
+    solved = (cp_model.OPTIMAL, cp_model.FEASIBLE)
     status = solver.solve(model)
     phase1 = solver.status_name(status)
     phase2 = "NOT_RUN"
-    selected = {}
-    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        selected = {key: solver.value(x) for key, x in variables.items()}
-        if status == cp_model.OPTIMAL:
-            model.add(total == solver.value(total))
-            model.minimize(sum(excess_terms))
-            solver.parameters.max_time_in_seconds = max(0.001, time_limit - (monotonic() - started))
-            status2 = solver.solve(model)
-            phase2 = solver.status_name(status2)
-            if status2 in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-                selected = {key: solver.value(x) for key, x in variables.items()}
+    selected = {key: solver.value(x) for key, x in variables.items()} if status in solved else {}
+    if status == cp_model.OPTIMAL:
+        model.add(total == solver.value(total))
+        model.minimize(sum(excess_terms))
+        solver.parameters.max_time_in_seconds = max(0.001, time_limit - (monotonic() - started))
+        status2 = solver.solve(model)
+        phase2 = solver.status_name(status2)
+        if status2 in solved:
+            selected = {key: solver.value(x) for key, x in variables.items()}
     allocations = []
     coverage = {r.request_id: 0 for r in case.requests}
     for validated in active:

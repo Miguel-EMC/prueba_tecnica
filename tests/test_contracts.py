@@ -25,9 +25,15 @@ def test_originals(case, candidates):
 
 
 def test_missing_and_bad_source(case):
-    """T-QA-02: no completar fuentes faltantes o filas ilegibles."""
+    """T-QA-02: no completar fuentes faltantes o filas ilegibles.
+
+    La ingesta generalizada (procurement/ingestion.py) ya no exige exactamente tres
+    cotizaciones: quitar una (p. ej. FILES[2]) deja un caso igualmente válido con dos.
+    Lo que sigue siendo obligatorio es un único archivo de solicitud y uno de
+    proveedores, y que cada fila de una cotización sea legible.
+    """
     files = {s.filename: s.content.encode() for s in case.sources}
-    del files[FILES[2]]
+    del files[FILES[0]]
     with pytest.raises(ValueError):
         case_from_bytes(files)
     files = {s.filename: s.content.encode() for s in case.sources}

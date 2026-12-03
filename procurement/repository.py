@@ -3,6 +3,7 @@
 import hashlib
 import json
 from contextlib import contextmanager
+from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -37,6 +38,12 @@ from procurement.models import (
 )
 from procurement.optimization import optimize, revalidate
 from procurement.validation import validate_candidates
+
+# Presupuesto total de un análisis (procurement.agent.analyze) más margen de red/DB: una
+# fila RUNNING más vieja que esto es de un proceso que ya no puede seguir vivo. Un valor
+# menor mataría una ejecución legítima en curso; ensure_sources/start_execution nunca
+# tocan filas más nuevas, así dos sesiones de Streamlit concurrentes no se invalidan entre sí.
+STALE_EXECUTION_AFTER = timedelta(seconds=240)
 
 
 def digest(text: str) -> str:
@@ -189,6 +196,19 @@ class Repository:
         execution_id = str(uuid4())
         with self.transaction() as conn:
             self._supersede(conn)
+            # Una fila RUNNING más vieja que STALE_EXECUTION_AFTER es de un proceso que
+            # ya no puede estar vivo (se completó, falló o fue abandonado, p. ej. por un
+            # rerun de Streamlit duplicado): se reconcilia. Una RUNNING más reciente puede
+            # ser una ejecución legítima de otra sesión en curso: no se toca.
+            cutoff = (self.clock() - STALE_EXECUTION_AFTER).isoformat()
+            conn.execute(
+                update(executions)
+                .where(executions.c.state == "RUNNING", executions.c.created_at < cutoff)
+                .values(
+                    state="FAILED",
+                    diagnostic="Ejecución huérfana: proceso anterior interrumpido",
+                )
+            )
             conn.execute(
                 insert(executions).values(
                     id=execution_id,
@@ -217,6 +237,7 @@ class Repository:
         result: OptimizationResult,
         analysis: ProcurementAnalysis,
         events_log: list[dict],
+        excluded_items: list | None = None,
     ):
         with self.transaction() as conn:
             row = (
@@ -239,12 +260,14 @@ class Repository:
                 or result.validation_id != analysis.validation_id
             ):
                 raise ValueError("Resultado y explicación no corresponden")
-            offers = validate_candidates(case, candidates, now=self.clock())
+            excluded_items = excluded_items or []
+            offers = validate_candidates(case, candidates, excluded_items, now=self.clock())
             revision = Revision(
                 revision_id=str(uuid4()),
                 execution_id=execution_id,
                 case=case,
                 candidates=candidates,
+                excluded_items=excluded_items,
                 verifications=[],
                 result=result,
                 analysis=analysis,
@@ -375,7 +398,9 @@ class Repository:
                 v for v in old.verifications if v.uncertainty_id != verification.uncertainty_id
             ] + [verification]
             # Validar la entrada antes de aceptar el cambio y antes de invalidar el plan.
-            validate_candidates(old.case, old.candidates, verifications, self.clock())
+            validate_candidates(
+                old.case, old.candidates, old.excluded_items, verifications, self.clock()
+            )
             self._supersede(conn)
             token = self._event(
                 conn,
@@ -385,13 +410,16 @@ class Repository:
                 detail=verification.model_dump_json(),
             )
         # La revisión anterior ya no se puede aprobar aunque falle este cálculo.
-        offers = validate_candidates(old.case, old.candidates, verifications, self.clock())
+        offers = validate_candidates(
+            old.case, old.candidates, old.excluded_items, verifications, self.clock()
+        )
         result = optimize(old.case, offers, str(uuid4()))
         revision = Revision(
             revision_id=str(uuid4()),
             execution_id=old.execution_id,
             case=old.case,
             candidates=old.candidates,
+            excluded_items=old.excluded_items,
             verifications=verifications,
             result=result,
             analysis=None,
@@ -414,10 +442,13 @@ class Repository:
             self._save_revision(conn, revision, offers)
         return revision.revision_id
 
-    def replace_conditions(self, revision_id, case, candidates, operator, note):
+    def replace_conditions(
+        self, revision_id, case, candidates, operator, note, excluded_items=None
+    ):
         """Cambios explícitos del operador, nunca de una tool; recalcular todo el caso."""
         if not operator.strip() or not note.strip():
             raise ValueError("Operador y motivo requeridos")
+        excluded_items = excluded_items or []
         with self.transaction() as conn:
             old = self._load_revision(conn, revision_id, current=True)
             self._supersede(conn)
@@ -425,13 +456,14 @@ class Repository:
                 conn, "conditions_changed", revision_id, operator=operator, detail=note
             )
         # No transportar confirmaciones a fuentes o políticas nuevas.
-        offers = validate_candidates(case, candidates, now=self.clock())
+        offers = validate_candidates(case, candidates, excluded_items, now=self.clock())
         result = optimize(case, offers, str(uuid4()))
         revision = Revision(
             revision_id=str(uuid4()),
             execution_id=old.execution_id,
             case=case,
             candidates=candidates,
+            excluded_items=excluded_items,
             verifications=[],
             result=result,
             analysis=None,
@@ -475,11 +507,19 @@ class Repository:
                 raise ValueError("Orden bloqueada, rechazada o sin solución óptima")
             # Comprobar matemáticas de la instantánea y condiciones actuales de esta orden.
             at_creation = validate_candidates(
-                revision.case, revision.candidates, revision.verifications, revision.created_at
+                revision.case,
+                revision.candidates,
+                revision.excluded_items,
+                revision.verifications,
+                revision.created_at,
             )
             revalidate(revision.case, at_creation, revision.result)
             current = validate_candidates(
-                revision.case, revision.candidates, revision.verifications, self.clock()
+                revision.case,
+                revision.candidates,
+                revision.excluded_items,
+                revision.verifications,
+                self.clock(),
             )
             selected = {line.offer_id for line in order.lines}
             if any(

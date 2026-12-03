@@ -12,9 +12,10 @@ from procurement.agent import analyze
 @pytest.mark.live
 @pytest.mark.skipif(os.getenv("RUN_LIVE_TESTS") != "1", reason="OpenAI live requiere opt-in")
 def test_openai_originals(case):
-    assert os.getenv("OPENAI_API_KEY") and os.getenv("OPENAI_MODEL"), "Configurar clave y modelo"
+    assert os.getenv("OPENAI_API_KEY"), "Configurar clave"
     context, output = asyncio.run(analyze(case))
-    assert len(context.candidates) == 14
+    assert len(context.accepted) == 14
+    assert len(context.excluded) == 0
     assert len(output.explanations) == 14
     assert context.result.optimal
     assert context.result.total.gross == Decimal("4577.22")

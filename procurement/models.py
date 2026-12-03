@@ -114,7 +114,7 @@ class OfferCandidate(Contract):
     stock_evidence: Evidence | None
     price_evidence: Evidence
     presentation_evidence: Evidence
-    tax_evidence: Evidence | None
+    tax_evidence: Evidence
     assessments: list[RequirementAssessment]
     validity_days: PositiveInt | None
     valid_until: str | None
@@ -134,6 +134,47 @@ class OfferCandidate(Contract):
     @property
     def offer_id(self) -> str:
         return f"{self.source_id}:{self.item_id}"
+
+
+class OfferMatch(Contract):
+    """Lo único que el agente decide por artículo: equivalencia y cumplimiento semántico.
+
+    Precio, stock, base fiscal, presentación y sus evidencias son deterministas
+    (procurement.validation.derive_offer_fields); el agente nunca los genera.
+    """
+
+    # Sin valores por defecto (igual que OfferCandidate): el esquema estricto de OpenAI
+    # exige que TODAS las propiedades estén en "required"; la opcionalidad se expresa
+    # con el tipo (`| None`), nunca omitiendo el campo.
+    source_id: str
+    item_id: str
+    request_id: str | None  # None = no corresponde a ningún producto solicitado
+    exclusion_reason: str | None
+    exclusion_evidence: Evidence | None
+    assessments: list[RequirementAssessment]
+    validity_days: PositiveInt | None
+    valid_until: str | None
+    validity_evidence: Evidence | None
+
+    @model_validator(mode="after")
+    def exclusion_consistent(self):
+        if self.request_id is None:
+            if not self.exclusion_reason or not self.exclusion_evidence:
+                raise ValueError("Exclusión requiere motivo y evidencia")
+            if self.assessments:
+                raise ValueError("Un artículo excluido no lleva evaluaciones de requisitos")
+        elif self.exclusion_reason or self.exclusion_evidence:
+            raise ValueError("Motivo de exclusión solo aplica si no hay producto correspondiente")
+        return self
+
+
+class ExcludedItem(Contract):
+    """Artículo que el agente determinó que no corresponde a ningún producto solicitado."""
+
+    source_id: str
+    item_id: str
+    reason: str = Field(min_length=1)
+    evidence: Evidence
 
 
 class Uncertainty(Contract):
@@ -262,6 +303,7 @@ class Revision(Contract):
     execution_id: str
     case: ProcurementCase
     candidates: list[OfferCandidate]
+    excluded_items: list[ExcludedItem] = Field(default_factory=list)
     verifications: list[HumanVerification]
     result: OptimizationResult
     analysis: ProcurementAnalysis | None

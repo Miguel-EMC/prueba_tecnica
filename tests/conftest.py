@@ -3,14 +3,42 @@
 import csv
 import hashlib
 import io
+import os
+import uuid
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from procurement.ingestion import load_case
 from procurement.models import Evidence, OfferCandidate, RequirementAssessment
 
 ROOT = Path(__file__).resolve().parents[1]
+BASE_DSN = os.getenv(
+    "PROCUREMENT_DB", "postgresql+psycopg://procurement:procurement@localhost:5433/procurement"
+)
+
+
+@pytest.fixture
+def test_db():
+    """Base Postgres nueva y descartable por prueba, en el mismo servidor del docker
+    compose del proyecto (nunca la base `procurement` de desarrollo). Aislamiento real
+    entre pruebas sin introducir un motor distinto ni simular Postgres con SQLite (el
+    esquema usa un índice parcial `postgresql_where` que SQLite no soporta)."""
+    admin_dsn = BASE_DSN.replace("postgresql+psycopg://", "postgresql://").rsplit("/", 1)[0]
+    name = f"test_{uuid.uuid4().hex[:16]}"
+    with psycopg.connect(admin_dsn + "/postgres", autocommit=True) as conn:
+        conn.execute(f'CREATE DATABASE "{name}"')
+    try:
+        yield BASE_DSN.rsplit("/", 1)[0] + f"/{name}"
+    finally:
+        with psycopg.connect(admin_dsn + "/postgres", autocommit=True) as conn:
+            conn.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = %s AND pid <> pg_backend_pid()",
+                (name,),
+            )
+            conn.execute(f'DROP DATABASE "{name}"')
 
 
 def change_price(case, candidate, new_price):

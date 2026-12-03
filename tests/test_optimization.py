@@ -9,7 +9,7 @@ from procurement.models import ProcurementPolicy, line_money
 from procurement.optimization import optimize, revalidate
 from procurement.validation import validate_candidates
 from tests.conftest import change_price
-from tests.test_agent import ScriptedModel
+from tests.test_agent import ScriptedModel, build_script, final_from_tools
 
 
 def test_money(case, candidates):
@@ -121,8 +121,11 @@ def test_solver_incomplete_and_range(case, candidates, monkeypatch):
 
 
 def test_runner_real_solver(case, candidates):
-    """Cuatro herramientas + Runner + CP-SAT; sin red ni totales del modelo."""
-    context, output = asyncio.run(analyze(case, model=ScriptedModel(candidates)))
+    """Cuatro herramientas + loop real de analyze() + CP-SAT; sin red ni totales del modelo."""
+    model = ScriptedModel(
+        build_script(case, candidates), lambda messages: final_from_tools(messages, candidates)
+    )
+    context, output = asyncio.run(analyze(case, model=model))
     assert context.result.total.gross == Decimal("4577.22")
     assert output.result_id == context.result.result_id
 
